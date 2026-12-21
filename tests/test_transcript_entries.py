@@ -162,6 +162,50 @@ def test_unknown_types_and_blocks_are_kept_and_do_not_break_alignment(tmp_path: 
     assert diagnostics.aligned
 
 
+def test_the_bookkeeping_records_of_claude_code_2_1_354_are_known_types(tmp_path: Path) -> None:
+    # The keys of each record as Claude Code 2.1.353 and 2.1.354 write them, with made-up values.
+    path = write(
+        tmp_path,
+        bookkeeping("api-request-route", provider="firstParty", credential="oauth"),
+        bookkeeping(
+            "call-started",
+            toolUseId="toolu_01",
+            name="Bash",
+            input={"command": "ls"},
+            promptUuid="p1",
+            lastRowUuid="r1",
+            timestamp="2026-12-21T10:00:00.000Z",
+        ),
+        bookkeeping(
+            "declined-call",
+            call={
+                "id": "toolu_02",
+                "name": "Bash",
+                "input": {},
+                "at": 1,
+                "fromHost": False,
+                "madeElsewhere": False,
+                "markers": [],
+                "message": "no",
+            },
+        ),
+        bookkeeping("data-flow-records", v=1, agentId=None, records=[]),
+        bookkeeping("data-flow-incomplete", v=1, codes=[]),
+        bookkeeping("derived-from", v=1, sessions=[]),
+    )
+    diagnostics = ReadDiagnostics()
+    assert [entry.type for entry in iter_entries(path, diagnostics=diagnostics)] == [
+        "api-request-route",
+        "call-started",
+        "declined-call",
+        "data-flow-records",
+        "data-flow-incomplete",
+        "derived-from",
+    ]
+    assert diagnostics.unknown_types == {}
+    assert diagnostics.aligned
+
+
 def test_a_mistyped_modelled_field_breaks_alignment(tmp_path: Path) -> None:
     record = assistant([text("x")])
     record["message"]["content"] = 42

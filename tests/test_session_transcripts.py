@@ -678,6 +678,8 @@ def test_a_transcript_without_a_response_or_compaction_has_no_context_window(pro
         ("claude-fable-1", 1_000_000, "model_table"),  # 2. Fable
         ("claude-opus-5-5", 1_000_000, "model_table"),  # 3. Claude 5 and later
         ("claude-sonnet-5", 1_000_000, "model_table"),
+        ("claude-opus-5-6", 1_000_000, "model_table"),  # added in Claude Code 2.1.354
+        ("claude-sonnet-5-6", 1_000_000, "model_table"),
         ("claude-haiku-5-5", 1_000_000, "model_table"),
         ("claude-opus-6", 1_000_000, "model_table"),
         ("claude-opus-4-7", 1_000_000, "model_table"),  # 4. Opus 4.7 and later
