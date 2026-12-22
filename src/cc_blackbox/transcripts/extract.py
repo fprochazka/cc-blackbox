@@ -123,7 +123,8 @@ class ToolCall:
     result_meta: Any
     """The ``toolUseResult`` of the record that carried the result: structured output the model never sees."""
     denial: str | None
-    """``toolDenialKind`` when the call was denied, for example ``user-rejected``."""
+    """``toolDenialKind`` when the call was denied, for example ``user-rejected``. ``user-rejected`` alone does not say
+    that the user saw a prompt: a call the user interrupted has it too. See :attr:`denial_by_person`."""
     timestamp: datetime | None
     uuid: str | None
     """The uuid of the assistant record that made the call."""
@@ -140,6 +141,18 @@ class ToolCall:
     request_ref: str | None = None
     """The ``requestRef`` of the assistant record: the API request whose response made the call. The calls of one
     response share it, and it equals the ``id`` of that request's ``api-request`` record when the transcript has one."""
+    denial_by_person: bool | None = None
+    """``toolDenialByPerson``: ``True`` when the user declined the call in a permission prompt or another dialog, such
+    as AskUserQuestion, with Esc, Ctrl+C or the "No" option. ``None`` when the record lacks it. Claude Code writes it
+    since 2.1.353, as far as seen only on calls of the main agent and without a ``permission_decision`` next to it.
+
+    A decline with typed feedback, or of a subagent's prompt, lacks it and has a ``permission_decision`` with the source
+    ``user_reject`` instead. So a prompt was shown and the user declined it when either of the two is there. A call that
+    the user interrupted has neither, only the ``denial`` ``user-rejected``, whether it ran, waited for a hook or was
+    queued behind another call. That includes a call whose prompt the user had approved before the interruption. A call
+    skipped because the user declined an earlier call of the same response has the ``denial`` ``cancelled``. Before
+    2.1.353, a decline without feedback on the main agent looks the same as the interruption of a queued call.
+    """
 
     @property
     def is_error(self) -> bool:
@@ -271,6 +284,7 @@ def _call(entry: AssistantEntry, block: ToolUseBlock, results: Mapping[str, _Res
         result_timestamp=found.entry.timestamp if found else None,
         permission_decision=_permission_decision(found.entry.raw.get("permissionDecision")) if found else None,
         request_ref=_str(entry.raw, "requestRef"),
+        denial_by_person=found.entry.tool_denial_by_person if found else None,
     )
 
 

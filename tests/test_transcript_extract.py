@@ -267,6 +267,52 @@ def test_shell_commands_from_tools_and_from_the_user(tmp_path: Path) -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    ("recorded", "by_person", "source"),
+    [
+        # Declined in the prompt with Esc or "No".
+        ({"toolDenialKind": "user-rejected", "toolDenialBeforeRun": True, "toolDenialByPerson": True}, True, None),
+        # Declined with typed feedback, or in the prompt of a subagent.
+        (
+            {"toolDenialKind": "user-rejected", "permissionDecision": {"decision": "reject", "source": "user_reject"}},
+            None,
+            "user_reject",
+        ),
+        # Interrupted while it ran, and while it was queued behind a running call.
+        ({"toolDenialKind": "user-rejected"}, None, None),
+        ({"toolDenialKind": "user-rejected", "toolDenialBeforeRun": True}, None, None),
+        # Skipped because the user declined an earlier call of the response.
+        ({"toolDenialKind": "cancelled"}, None, None),
+        # Denied by a hook.
+        (
+            {"toolDenialKind": "permission-rule", "permissionDecision": {"decision": "reject", "source": "hook"}},
+            None,
+            "hook",
+        ),
+        ({"toolDenialKind": "user-rejected", "toolDenialByPerson": False}, False, None),
+        ({"toolDenialKind": "user-rejected", "toolDenialByPerson": "yes"}, None, None),
+    ],
+)
+def test_a_declined_prompt_differs_from_an_interrupted_call(
+    tmp_path: Path, recorded: dict[str, Any], by_person: bool | None, source: str | None
+) -> None:
+    (call,) = tool_calls(
+        entries(
+            tmp_path,
+            assistant([tool_use("toolu_1", "Bash", command="touch a.txt")]),
+            result_record("toolu_1", "The tool use was rejected.", minutes=1, is_error=True, **recorded),
+        )
+    )
+    assert call.denial == recorded["toolDenialKind"]
+    assert call.denial_by_person is by_person
+    assert (call.permission_decision.source if call.permission_decision else None) == source
+
+
+def test_a_call_without_a_result_has_no_denial_by_person(tmp_path: Path) -> None:
+    (call,) = tool_calls(entries(tmp_path, assistant([tool_use("toolu_1", "Bash", command="ls")])))
+    assert (call.denial, call.denial_by_person) == (None, None)
+
+
 def test_failures(tmp_path: Path) -> None:
     found = list(
         failures(

@@ -213,6 +213,9 @@ class UserEntry(Entry):
     wakeup_source: str | None = None
     """``wakeupSource``: which wakeup fired a scheduled prompt, for example ``schedule_wakeup``. ``None`` for a cron
     fire."""
+    tool_denial_by_person: bool | None = None
+    """``toolDenialByPerson``: ``True`` when the user declined the call in a dialog. ``None`` when the record lacks it.
+    See :attr:`ToolCall.denial_by_person <cc_blackbox.ToolCall.denial_by_person>` for what it covers."""
 
     @property
     def plain_text(self) -> str:
@@ -372,6 +375,7 @@ def parse_entry(
         elif message:
             diag.mistyped_fields["user.message.content"] += 1
         origin = data.get("origin")
+        by_person = data.get("toolDenialByPerson")
         return UserEntry(
             **common,
             content=blocks,
@@ -384,6 +388,7 @@ def parse_entry(
             tool_denial=_str(data, "toolDenialKind"),
             turn_origin=_str(data, "turnOrigin"),
             wakeup_source=_str(data, "wakeupSource"),
+            tool_denial_by_person=by_person if isinstance(by_person, bool) else None,
         )
 
     if record_type == "assistant":
