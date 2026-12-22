@@ -26,6 +26,7 @@ __all__ = [
     "SystemEntry",
     "TextBlock",
     "ThinkingBlock",
+    "ToolReferenceBlock",
     "ToolResultBlock",
     "ToolUseBlock",
     "UnknownBlock",
@@ -135,12 +136,21 @@ class ImageBlock:
 
 
 @dataclass(frozen=True, slots=True)
+class ToolReferenceBlock:
+    """A tool whose schema a tool search loaded, in the content of the search's :class:`ToolResultBlock`."""
+
+    tool_name: str | None
+
+
+@dataclass(frozen=True, slots=True)
 class UnknownBlock:
     type: str | None
     raw: Mapping[str, Any]
 
 
-type ContentBlock = TextBlock | ThinkingBlock | ToolUseBlock | ToolResultBlock | ImageBlock | UnknownBlock
+type ContentBlock = (
+    TextBlock | ThinkingBlock | ToolUseBlock | ToolResultBlock | ImageBlock | ToolReferenceBlock | UnknownBlock
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -300,6 +310,8 @@ def _block(data: dict[str, Any], where: str, diagnostics: ReadDiagnostics) -> Co
     if block_type == "image":
         source = data.get("source")
         return ImageBlock(_str(source, "media_type") if isinstance(source, dict) else None)
+    if block_type == "tool_reference":
+        return ToolReferenceBlock(_str(data, "tool_name"))
     diagnostics.unknown_block_types[str(block_type)] += 1
     return UnknownBlock(block_type if isinstance(block_type, str) else None, MappingProxyType(data))
 
