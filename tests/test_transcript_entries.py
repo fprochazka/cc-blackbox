@@ -29,6 +29,7 @@ from cc_blackbox import (
     SystemEntry,
     TextBlock,
     ThinkingBlock,
+    ToolReferenceBlock,
     ToolResultBlock,
     ToolUseBlock,
     UnknownBlock,
@@ -203,6 +204,20 @@ def test_the_bookkeeping_records_of_claude_code_2_1_354_are_known_types(tmp_path
         "derived-from",
     ]
     assert diagnostics.unknown_types == {}
+    assert diagnostics.aligned
+
+
+def test_a_tool_reference_is_a_known_block_of_a_tool_result(tmp_path: Path) -> None:
+    references = [{"type": "tool_reference", "tool_name": "WebFetch"}, {"type": "tool_reference"}]
+    path = write(tmp_path, result_record("toolu_1", references))
+    diagnostics = ReadDiagnostics()
+    (entry,) = iter_entries(path, diagnostics=diagnostics)
+    assert isinstance(entry, UserEntry)
+    (block,) = entry.content
+    assert isinstance(block, ToolResultBlock)
+    assert block.content == (ToolReferenceBlock("WebFetch"), ToolReferenceBlock(None))
+    assert block.text == ""
+    assert diagnostics.unknown_block_types == {}
     assert diagnostics.aligned
 
 

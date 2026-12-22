@@ -222,6 +222,7 @@ The extractors take entries and yield typed facts in file order: `prompts()`, `a
 
 - **Who sent a prompt.** `Prompt.origin` is `human`, `peer`, `task-notification` or `coordinator`. Prompts typed while Claude works are recorded as attachments, and `prompts()` returns them with `queued` set. The prompt of a scheduled task or wakeup, and of a headless or SDK session, has no `origin`. `prompts()` skips such a prompt when Claude Code marked it as meta, as it does most scheduled ones, and otherwise returns it with the origin guessed from its text, usually `human`, as for some scheduled prompts and every SDK prompt. `UserEntry.turn_origin` names what started a turn on the record that opens it, for those prompts too: `human`, `peer`, `scheduled`, `task_notification`, `sdk` or `system`, with the firing wakeup in `wakeup_source`.
 - **Tool call timing.** `ToolCall.timestamp` is when the call's block streamed and `result_timestamp` when its result was written. `timestamp` is only a lower bound of a call's start, and the calls of one response, which share a `request_ref`, can overlap: Claude Code can start a call while the response still streams, and runs concurrency-safe tools such as Read, Grep or Agent in parallel. A call of a tool that is not concurrency-safe, such as Bash, Edit or Write, may also have waited for the calls before it. `permission_decision` says who let the call run or stopped it, from allow rules, a hook, the auto mode classifier or the user. Transcripts of Claude Code before about 2.1.294 have no `permission_decision`.
+- **Declined prompts.** The user saw a prompt and declined the call when `ToolCall.denial_by_person` is `True` or `permission_decision.source` is `user_reject`. Claude Code writes the first for a plain decline on the main agent, since 2.1.353, and the second for a decline with typed feedback and for a subagent's prompt. A call the user interrupted has neither, although its `denial` is `user-rejected` too.
 - **Token usage.** Claude Code writes one record per content block and repeats the message's whole usage on each, so `token_usage()` counts a message once.
 - **Compactions.** A compaction continues in the same transcript, so the records before its boundary stay in the file. Newer Claude Code keeps the last stretch of the conversation in the context next to the summary, and does not write those records again: they run from `Compaction.preserved_head_uuid` to the boundary record, whose uuid is `Compaction.uuid`. What the model saw after a compaction is the summary, that stretch, and the records after the boundary. Transcripts of Claude Code before about 2.1.266 have no preserved stretch and no `post_tokens`. `Compaction.duration_ms` is how long it took. One that took about a second or more made the session wait, manual or auto alike; one done in the background, or a manual one that reused a summary computed in advance (`compactMetadata.precomputed`), takes tens of milliseconds.
 - **Branches.** Entries come in file order, which includes branches the conversation left, for example after a rewind.
@@ -281,7 +282,7 @@ New record fields and new peer features are additions and do not count against a
 
 Transcripts carry no protocol number, so their check looks at the records. Pass a `ReadDiagnostics` to `iter_entries()`: `aligned` is `False` only when a field the library models, such as `message.content`, has an unexpected type. Malformed lines, unknown record types and unknown content blocks are counted but never raise and never count against alignment, because Claude Code adds record types every few releases.
 
-`TESTED_CLAUDE_CODE_VERSIONS` lists the Claude Code versions that the [live contract test](#live-contract-test) passed against: 2.1.319 and 2.1.321. It is information only.
+`TESTED_CLAUDE_CODE_VERSIONS` lists the Claude Code versions that the [live contract test](#live-contract-test) passed against: 2.1.319, 2.1.321, 2.1.353, 2.1.354 and 2.1.355. It is information only.
 
 ### Platform support
 
@@ -322,7 +323,7 @@ A rebase does not run the hooks. After you reword or squash commits in a rebase,
 
 ### Live contract test
 
-The live contract tests check that the installed Claude Code still matches what cc-blackbox expects. Releases do not run them. Run them after a Claude Code update, and when a change touches the socket protocol or the format of the records cc-blackbox reads. When they pass after an update, add the version to `TESTED_CLAUDE_CODE_VERSIONS` in `src/cc_blackbox/compatibility.py`:
+The live contract tests check that the installed Claude Code still matches what cc-blackbox expects. Releases do not run them. Run them after a Claude Code update, and when a change touches the socket protocol or the format of the records cc-blackbox reads. When they pass after an update, add the version to `TESTED_CLAUDE_CODE_VERSIONS` in `src/cc_blackbox/compatibility.py` and to the list under [Compatibility](#compatibility):
 
 ```shell
 uv run pytest -m live -s
