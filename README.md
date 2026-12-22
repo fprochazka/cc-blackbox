@@ -281,7 +281,7 @@ New record fields and new peer features are additions and do not count against a
 
 Transcripts carry no protocol number, so their check looks at the records. Pass a `ReadDiagnostics` to `iter_entries()`: `aligned` is `False` only when a field the library models, such as `message.content`, has an unexpected type. Malformed lines, unknown record types and unknown content blocks are counted but never raise and never count against alignment, because Claude Code adds record types every few releases.
 
-`TESTED_CLAUDE_CODE_VERSIONS` lists the Claude Code versions that the [live contract test](#live-contract-test) passed against: 2.1.319 and 2.1.321. It is information only.
+`TESTED_CLAUDE_CODE_VERSIONS` lists the Claude Code versions that the [live contract test](#live-contract-test) passed against: 2.1.319, 2.1.321, 2.1.353, 2.1.354 and 2.1.355. It is information only.
 
 ### Platform support
 
@@ -322,7 +322,7 @@ A rebase does not run the hooks. After you reword or squash commits in a rebase,
 
 ### Live contract test
 
-The live contract tests check that the installed Claude Code still matches what cc-blackbox expects. Releases do not run them. Run them after a Claude Code update, and when a change touches the socket protocol or the format of the records cc-blackbox reads. When they pass after an update, add the version to `TESTED_CLAUDE_CODE_VERSIONS` in `src/cc_blackbox/compatibility.py`:
+The live contract tests check that the installed Claude Code still matches what cc-blackbox expects. Releases do not run them. Run them after a Claude Code update, and when a change touches the socket protocol or the format of the records cc-blackbox reads. When they pass after an update, add the version to `TESTED_CLAUDE_CODE_VERSIONS` in `src/cc_blackbox/compatibility.py` and to the list under [Compatibility](#compatibility):
 
 ```shell
 uv run pytest -m live -s
