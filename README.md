@@ -308,18 +308,9 @@ The tests build config dirs with anonymised session records and transcripts in a
 
 `uv run pytest -m perf -s` also measures how long a PreToolUse hook built on `run_hook()` takes, against `python -c "import json, dataclasses"`. Run it when a change touches the hook path: what `cc_blackbox.hooks` imports, or how it parses a hook's input. CI skips it, because wall-clock time on a shared CI runner is too noisy to gate the build on, and releases do not run it.
 
-### Commit hooks
+### Private identifiers in commits
 
-cc-blackbox is developed against real Claude Code config dirs, so project paths, session names and organisation names from them end up in terminals, scratch files and test runs, and from there they can slip into a commit. `scripts/hooks` holds a pre-commit and a commit-msg hook that refuse a commit when a staged line or the commit message matches a private identifier. The identifiers live in a file outside the repository, because listing them here would publish the very strings the hooks exist to keep out. Set it up once per clone:
-
-```shell
-git config core.hooksPath scripts/hooks
-git config hooks.forbiddenPatternsFile ~/.config/git/forbidden-patterns.txt  # any path outside the repo
-```
-
-The file holds one extended regex per line, matched case-insensitively; blank lines and `#` comments are ignored. Until `hooks.forbiddenPatternsFile` points at a file with at least one pattern, both hooks refuse every commit and print how to fix it. Tests and docs use generic paths such as `/home/user/project-a`.
-
-A rebase does not run the hooks. After you reword or squash commits in a rebase, check the new messages against the patterns file yourself before you push.
+cc-blackbox is developed against real Claude Code config dirs, so tests and docs use generic paths such as `/home/user/project-a`. [forbidden-patterns-git-hook](https://github.com/fprochazka/forbidden-patterns-git-hook) can refuse commits that contain real project paths, session names or organisation names.
 
 ### Live contract test
 
