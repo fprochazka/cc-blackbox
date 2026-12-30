@@ -285,7 +285,7 @@ __all__ = [
     "write_session_marker",
 ]
 
-__version__ = "0.17.0"
+__version__ = "0.18.0"
 
 _EXPORTS: dict[str, str] = {
     "SUPPORTED_PEER_PROTOCOLS": "cc_blackbox.compatibility",
