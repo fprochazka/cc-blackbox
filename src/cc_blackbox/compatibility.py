@@ -93,7 +93,8 @@ def check_compatibility(session: ActiveSession) -> Compatibility:
     """Check whether ``session``'s record provides what each feature of this package needs.
 
     - ``messaging`` needs a ``peerProtocol`` in :data:`SUPPORTED_PEER_PROTOCOLS` and a ``messagingSocketPath``.
-    - ``scratchpad`` needs ``sessionId`` and ``cwd`` strings.
+    - ``scratchpad`` needs ``sessionId`` and ``cwd`` strings. The two layouts of the scratchpad path are observed
+      behavior, not documented by Claude Code, and nothing in the record says which one a session uses.
     - ``liveness`` needs an integer ``pid``, and on Linux a ``procStart`` string.
 
     The Claude Code version in the record is not considered.

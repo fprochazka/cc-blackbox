@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from cc_blackbox.compatibility import Compatibility, check_compatibility
 from cc_blackbox.errors import AmbiguousSession, AuthSwitchConfigError, SessionNotFound
-from cc_blackbox.paths import node_tmpdir, scratchpad_dir
+from cc_blackbox.paths import claude_tmp_root, node_tmpdir, project_slug, session_folder_number
 from cc_blackbox.profiles import (
     ClaudeProfile,
     current_profile,
@@ -26,7 +26,7 @@ from cc_blackbox.profiles import (
     profile_for_config_dir,
     resolve_profiles,
 )
-from cc_blackbox.sessions._launch import find_transcript_file, read_launch_cwd
+from cc_blackbox.sessions._launch import announced_scratchpads, find_transcript_file, read_launch_cwd
 from cc_blackbox.sessions.claude_json import LastSessionIndex
 from cc_blackbox.sessions.context_window import ContextWindow
 from cc_blackbox.sessions.liveness import is_session_process_alive
@@ -115,16 +115,27 @@ class ActiveSession:
     startup, and the ids exist only on the tmux server the session runs on, see :attr:`tmux_socket`."""
     bridge_session_id: str | None
     scratchpad_dir: Path | None
-    """The session's scratchpad dir, under the project slug of :attr:`launch_cwd`. Claude Code keeps the scratchpad of
-    the launch directory when the session changes directory. It creates the dir on first use, so it may not exist
-    yet."""
-    scratchpad_dir_inferred: bool
-    """``True`` when :attr:`scratchpad_dir` is a guess: its temp dir comes from this process's environment, or its
-    project slug comes from :attr:`cwd` because :attr:`launch_cwd` is unknown.
+    """The scratchpad dir the session uses. It exists, unless :attr:`scratchpad_dirs` is empty.
 
-    The temp dir comes from ``CLAUDE_CODE_TMPDIR`` in the session's settings files, then from the environment the
-    session process started with, which the SDK can read only on Linux. On macOS and Windows the value is often a
-    guess. :attr:`cwd` is right unless the session changed directory before writing its first transcript record."""
+    Claude Code has two layouts, ``<tmp root>/<slug of launch_cwd>/<session id>/scratchpad`` and
+    ``<tmp root>/s/<number>/scratchpad``. Observed behavior, which it does not document: at every start or resume it
+    takes the first one when that dir exists already, else the second one. A session can have both, so this is
+
+    1. the dir Claude Code named in the transcript since the process started;
+    2. else the only one that was found;
+    3. else, when both exist, the first one, with :attr:`scratchpad_dir_inferred` set;
+    4. else a guess of the dir Claude Code will create, with :attr:`scratchpad_dir_inferred` set.
+
+    Never create this dir: one made under the project slug moves the session there at its next resume, away from its
+    files. Use :meth:`tool_dir` for a place to write."""
+    scratchpad_dir_inferred: bool
+    """``True`` when :attr:`scratchpad_dir` is a guess. It never is when Claude Code named the dir in the transcript
+    since the process started.
+
+    Else it is a guess when the session has no scratchpad or two, when :attr:`launch_cwd` is unknown, so that
+    :attr:`cwd` gave the project slug, or when the temp dir comes from this process's environment. The temp dir comes
+    from ``CLAUDE_CODE_TMPDIR`` in the session's settings files, then from the environment its process started with,
+    which the SDK can read only on Linux."""
     record_path: Path
     raw: Mapping[str, Any]
     profile_source: ProfileAttribution = "dir"
@@ -146,8 +157,28 @@ class ActiveSession:
     A server restarted on the same socket numbers its panes from ``%0`` again; compare this with the server's
     ``#{pid}`` to tell the two apart. ``None`` whenever :attr:`tmux_socket` is ``None``, and also, with the socket
     still set, when the field is missing or not a positive integer."""
+    scratchpad_dirs: tuple[Path, ...] = ()
+    """Every scratchpad dir of the session that was found, :attr:`scratchpad_dir` first."""
     _transcript_projects_dir: ProjectsDir | None = field(default=None, repr=False, compare=False)
     _process_env: Mapping[str, str] | None = field(default=None, repr=False, compare=False)
+
+    def tool_dir(self, name: str) -> Path | None:
+        """Return ``<scratchpad_dir>/<name>``, created if needed, for a tool to write into.
+
+        ``None`` when the session has no scratchpad, or it is gone by now; use a temp dir of your own then. It never
+        creates the scratchpad itself, see :attr:`scratchpad_dir`. Create nothing above the returned dir either, as
+        ``mkdir(parents=True)`` would when the scratchpad is deleted later.
+        """
+        if name in ("", ".", "..") or os.path.basename(name) != name:
+            raise ValueError(f"{name!r} is not a name of a single directory.")
+        if self.scratchpad_dir is None or not self.scratchpad_dirs:
+            return None
+        path = self.scratchpad_dir / name
+        try:
+            path.mkdir(mode=0o700, exist_ok=True)
+        except FileNotFoundError:
+            return None
+        return path
 
     @cached_property
     def transcript(self) -> SessionTranscript | None:
@@ -411,26 +442,59 @@ def _owner(
     return members[0], "inferred"
 
 
-def _scratchpad(
+def _names_session(scratchpad: Path, session_id: str) -> bool:
+    """Return whether ``scratchpad`` is a scratchpad path of the session ``session_id``, in either layout."""
+    folder = scratchpad.parent
+    if folder.parent.name == "s":
+        return folder.name == session_folder_number(session_id)
+    return folder.name.lower() == session_id.lower()
+
+
+def _announced(transcript: Path | None, started_at_ms: float | None, session_id: str) -> Path | None:
+    if transcript is None or started_at_ms is None:
+        return None
+    try:
+        found = announced_scratchpads(transcript, started_at_ms)
+        return next((p for _, p in found if _names_session(p, session_id) and os.path.isdir(p)), None)
+    except OSError:
+        return None
+
+
+def _scratchpads(
     profile: ClaudeProfile,
     record: RecordFile,
     launch_cwd: Path | None,
     cwd: Path | None,
     session_id: str | None,
+    transcript: Path | None,
     env: Mapping[str, str] | None,
     *,
     own_env: bool,
-) -> tuple[Path | None, bool]:
+) -> tuple[Path | None, bool, tuple[Path, ...]]:
+    """Return the scratchpad in use, whether that is inferred, and every one that exists, the one in use first."""
     base = launch_cwd if launch_cwd is not None else cwd
     if base is None or session_id is None:
-        return None, False
+        return None, False, ()
+    # With a guessed temp dir or project slug, a scratchpad the session really uses can be missing here.
+    guessed = launch_cwd is None
     if own_env:
-        return scratchpad_dir(base, session_id), launch_cwd is None
-    # Claude Code reads the project settings of the dir it starts in, so their env applies to the launch dir.
-    tmpdir = _settings_env_value(profile, base, "CLAUDE_CODE_TMPDIR")
-    if tmpdir is None and env is not None:
-        tmpdir = env.get("CLAUDE_CODE_TMPDIR") or node_tmpdir(env)
-    return scratchpad_dir(base, session_id, tmpdir=tmpdir, uid=record.owner_uid), tmpdir is None or launch_cwd is None
+        root = claude_tmp_root()
+    else:
+        # Claude Code reads the project settings of the dir it starts in, so their env applies to the launch dir.
+        tmpdir = _settings_env_value(profile, base, "CLAUDE_CODE_TMPDIR")
+        if tmpdir is None and env is not None:
+            tmpdir = env.get("CLAUDE_CODE_TMPDIR") or node_tmpdir(env)
+        guessed = guessed or tmpdir is None
+        root = claude_tmp_root(tmpdir=tmpdir, uid=record.owner_uid)
+    per_project = root / project_slug(base) / session_id / "scratchpad"
+    numbered = root / "s" / session_folder_number(session_id) / "scratchpad"
+    announced = _announced(transcript, _started_at_ms(record), session_id)
+    candidates = dict.fromkeys(p for p in (announced, per_project, numbered) if p is not None)
+    existing = tuple(p for p in candidates if os.path.isdir(p))
+    if existing:
+        return existing[0], announced is None and (guessed or len(existing) > 1), existing
+    # Claude Code versions are never compared, so the numbered folders of other sessions show that it makes them.
+    return (numbered if (root / "s").is_dir() else per_project), True, ()
 
 
 def _to_session(
@@ -461,8 +525,8 @@ def _to_session(
         else (own_profile, "environ")
     )
     profile, profile_source = attribution
-    scratchpad, inferred = _scratchpad(
-        profile, record, launch_cwd, cwd, session_id, env, own_env=own_profile is not None
+    scratchpad, inferred, scratchpads = _scratchpads(
+        profile, record, launch_cwd, cwd, session_id, transcript, env, own_env=own_profile is not None
     )
     # This process inherited its own session's environment, settings env included.
     process_env = MappingProxyType(dict(os.environ)) if own_profile is not None else env
@@ -488,6 +552,7 @@ def _to_session(
         bridge_session_id=_str(data, "bridgeSessionId"),
         scratchpad_dir=scratchpad,
         scratchpad_dir_inferred=inferred,
+        scratchpad_dirs=scratchpads,
         record_path=record.path,
         raw=MappingProxyType(data),
         profile_source=profile_source,
@@ -632,8 +697,8 @@ def current_session() -> ActiveSession | None:
 
     Claude Code exports ``CLAUDE_PID``, ``CLAUDE_CODE_SESSION_ID`` and ``CLAUDE_CODE_MESSAGING_SOCKET`` to every
     process it starts, its subagents' processes included, so a tool started from any of them finds the main session.
-    The record is looked up in the registry of :func:`current_profile`. The scratchpad path is computed from this
-    process's own environment, which it inherited from the session.
+    The record is looked up in the registry of :func:`current_profile`. The scratchpad is looked for in the temp dir of
+    this process's own environment, which it inherited from the session.
     """
     pid_text = os.environ.get("CLAUDE_PID", "")
     session_id = os.environ.get("CLAUDE_CODE_SESSION_ID") or None

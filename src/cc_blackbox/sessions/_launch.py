@@ -1,6 +1,7 @@
-"""Where a session's transcript is, and the directory its running process was launched in.
+"""Where a session's transcript is, the directory its running process was launched in, and the scratchpad it was given.
 
-Claude Code 2.1.323 derives the scratchpad from the launch directory, which it does not write to the registry record.
+The project slug in a scratchpad path is that of the launch directory, which Claude Code does not write to the registry
+record.
 The record's ``cwd`` follows ``/cd``, and so does the transcript file, but the transcript's records keep the ``cwd``
 each was written in. The first record of the running process therefore carries its launch directory.
 """
@@ -9,10 +10,12 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from datetime import datetime
 from pathlib import Path
 from typing import BinaryIO
 
+from cc_blackbox.sessions._tail import records_backward
 from cc_blackbox.transcripts.entries import parse_timestamp
 from cc_blackbox.transcripts.layout import ProjectsDir, is_session_id, project_dirs_for
 
@@ -129,3 +132,32 @@ def read_launch_cwd(path: Path, started_at_ms: float) -> Path | None:
     except OSError:
         return None
     return None
+
+
+def announced_scratchpads(path: Path, since_ms: float | None = None) -> Iterator[tuple[datetime | None, Path]]:
+    """Yield the scratchpad dirs that Claude Code told the model about in the transcript at ``path``, each with the time
+    of its record, newest first.
+
+    Claude Code writes them into its ``environment`` attachments. A resumed session gets a new one only with its next
+    turn. The transcript of a fork starts with copies of its parent's records, which name the parent's scratchpad.
+    With ``since_ms``, only the records of the process that started then count.
+
+    Raises:
+        OSError: the file cannot be read.
+    """
+    start, threshold = 0, None
+    if since_ms is not None:
+        threshold = since_ms - _START_TOLERANCE_MS
+        with path.open("rb") as handle:
+            start = _scan_start(handle, os.fstat(handle.fileno()).st_size, threshold)
+    for record in records_backward(path, (b'"scratchpadDirectory"',), start):
+        attachment = record.get("attachment")
+        if not isinstance(attachment, dict) or attachment.get("type") != "environment":
+            continue
+        moment = parse_timestamp(record.get("timestamp"))
+        if threshold is not None and (moment is None or moment.timestamp() * 1000 < threshold):
+            continue
+        snapshot = attachment.get("snapshot")
+        value = snapshot.get("scratchpadDirectory") if isinstance(snapshot, dict) else None
+        if isinstance(value, str) and os.path.isabs(value):
+            yield moment, Path(value)

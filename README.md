@@ -122,7 +122,40 @@ A session that runs under a profile you did not select is left out, even when it
 
 `tmux` is the session's tmux pane as Claude Code recorded it at startup, such as `main:@1.%4`. Pane, window and session ids are numbered per tmux server, so a session started on its own server (`tmux -L <name>`) can record `%0` while the default server has a `%0` of its own. `tmux_socket` is the socket of the server the session runs on, and `tmux_server_pid` that server's pid, which tells a server restarted on the same socket apart: pass `-S <tmux_socket>` to reach the pane. Both come from `TMUX` in the session process's environment, so both are `None` when that cannot be read (outside Linux, a process of another user), without `TMUX`, or for a socket path that is not absolute. `tmux_server_pid` alone is `None` when the socket is known but the pid field does not parse.
 
-`scratchpad_dir` is the session's scratchpad directory, which Claude Code derives from the launch directory and keeps after `/cd`. Claude Code creates it on first use, so it may not exist yet. When the session has written no transcript record yet, `launch_cwd` is `None`, the scratchpad is derived from `cwd`, and `scratchpad_dir_inferred` is `True`.
+`scratchpad_dir` is the scratchpad directory the session uses, and `scratchpad_dirs` lists every one it has. Claude Code has two layouts, `<tmp root>/<project slug>/<session id>/scratchpad` and `<tmp root>/s/<number>/scratchpad`, where the slug is that of `launch_cwd` and the number comes from a hash of the session id. Observed behavior, not documented by Claude Code: at every start or resume the session gets the first one if that directory exists already, else the second one. The library decides in this order:
+
+1. The directory Claude Code named in the transcript since the session's process started.
+2. The only one that exists. `scratchpad_dir_inferred` is `True` when the temp directory or the launch directory is not known for sure, because the session could then have another one elsewhere.
+3. When both exist, the first layout. `scratchpad_dir_inferred` is `True`.
+4. When none exists yet, a guess of the one Claude Code will create. `scratchpad_dir_inferred` is `True` and `scratchpad_dirs` is empty.
+
+**Never create the scratchpad yourself.** A tool that creates one under the project slug moves the session there at its next resume, away from its files. To write next to the session's files, call `session.tool_dir("my-tool")`: it creates and returns `<scratchpad_dir>/my-tool`, or returns `None` when the session has no scratchpad, and then you use a temp directory of your own.
+
+### Temp folders of sessions
+
+`list_session_folders()` lists every per-session temp folder of the user, running session or not, and says which session it belongs to. It is meant for a cleanup script that must not delete the files of a session still in use:
+
+```python
+from cc_blackbox import list_session_folders
+
+for folder in list_session_folders():
+    if folder.session_id is None or folder.running is not False or folder.session_last_touched_at is None:
+        continue  # in doubt, leave it alone
+    print(folder.path, folder.session_id, folder.session_last_touched_at)
+```
+
+- **Session.** A folder under a project slug has the session id in its path. The number of a folder under `s/` is matched against the hash of every id that has a transcript or a running session in any profile. `session_id_source` is `path`, `hash` or `file` (the marker below), and `session_id` is `None` when nothing fits. The library does not search transcripts for folder paths, because every folder Claude Code was seen to name in one is also found by the hash of a known id.
+- **Running.** `running` is `True` also when another running session was given the folder, as can happen with a fork. It is `None` when the session is unknown, when no profile has its transcript, or when its registry record may come from another pid namespace, such as a container. Compare with `is False`, because `None` is falsy too.
+- **Last touched.** `session_last_touched_at` describes the session, not the folder: the later of the newest entry in its transcripts and their newest modification time, over its subagents' transcripts and the copies in every profile. A copy or a sync can make it later than the session's real end. It is `None` without a transcript.
+- **Errors.** The call raises `SessionFoldersError` when a profile, a sessions registry, a transcript directory or a temp root exists but cannot be read, when a registry record or a profile's `settings.json` cannot be parsed, and when profiles seem to be missing: the auth-switch config is a dangling symlink, names no profile, or is gone while `~/.claude-profiles` still holds profiles. A running session could otherwise look ended.
+- **Known limits.** List again right before you delete, and check for recent changes in the folder itself, because:
+  - A session can be resumed at any moment.
+  - After `/clear` the process goes on under a new session id, and background tasks it started before can still write into the old session's folder, which counts as not running.
+  - A profile that only `CLAUDE_CONFIG_DIR` names is known only to a process that has the variable too. From cron, its running sessions are not seen.
+  - A running fork that has not written its transcript yet protects its own folder, not the one of its parent.
+- **Where it looks.** Without arguments, in the temp directories that running sessions, the profiles' `settings.json` and the current process use, and in `/tmp`. Pass `tmp_dirs` to look only there. It needs no environment variable but `HOME`, so it works from cron.
+
+`write_session_marker(folder)` writes the session id into `.session-id.txt` in the folder, next to `scratchpad/`, so that you can search from a folder to its session after the transcript is gone. It never overwrites a file, creates no directory, follows no symlink, and gives the folder its old times back, unless a session may be running in it. A marker counts only when its id fits the folder's path or number; `folder.marker` is `contradicts` otherwise, and `session_id` is `None`. Listing the folders writes nothing.
 
 ### Messages
 
@@ -275,7 +308,7 @@ cc-blackbox has its own version numbers and never compares Claude Code versions.
 `check_compatibility(session)`, also available as `session.compatibility`, checks each feature against the session's registry record:
 
 - `messaging` needs a `peerProtocol` this version speaks (currently 1) and a `messagingSocketPath`.
-- `scratchpad` needs the `sessionId` and `cwd` strings.
+- `scratchpad` needs the `sessionId` and `cwd` strings. The two layouts of the scratchpad path are observed behavior, not documented by Claude Code, and nothing in the record says which one a session uses.
 - `liveness` needs the `pid`, and on Linux the `procStart` string.
 
 New record fields and new peer features are additions and do not count against a session. `send_message()` raises `UnsupportedProtocol`, with the reasons, only when `messaging` is not aligned. Nothing else warns.
@@ -286,8 +319,8 @@ Transcripts carry no protocol number, so their check looks at the records. Pass 
 
 ### Platform support
 
-- **Linux:** everything works. Liveness checks compare the process start time, which catches reused pids. The scratchpad path uses the temp dir from the session's settings files or its process environment. `tmux_socket` and `tmux_server_pid`, the tmux server a session runs on, come from `TMUX` in its process environment.
-- **macOS:** profiles, sessions and messaging use the same code as on Linux. Liveness checks the pid only. When the session's settings files do not set `CLAUDE_CODE_TMPDIR`, the scratchpad path is a guess based on this process's environment, and `scratchpad_dir_inferred` is `True`. `tmux_socket` and `tmux_server_pid` are `None`, except for `current_session()`. This has not yet been checked against a real macOS install.
+- **Linux:** everything works. Liveness checks compare the process start time, which catches reused pids. The scratchpad is looked for in the temp dir from the session's settings files or its process environment. `tmux_socket` and `tmux_server_pid`, the tmux server a session runs on, come from `TMUX` in its process environment.
+- **macOS:** profiles, sessions and messaging use the same code as on Linux. Liveness checks the pid only. When the session's settings files do not set `CLAUDE_CODE_TMPDIR`, and the session has not named its scratchpad since it started, the library looks for it in the temp dir of this process's environment. `tmux_socket` and `tmux_server_pid` are `None`, except for `current_session()`. This has not yet been checked against a real macOS install.
 - **Windows:** profiles and sessions can be read, but liveness is not checked. Messaging raises `MessagingUnavailable`: Claude Code uses named pipes with a token there, which this version does not implement.
 
 ## Developing

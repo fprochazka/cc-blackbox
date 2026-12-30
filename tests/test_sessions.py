@@ -63,7 +63,8 @@ def config_dir(profiles: list[ClaudeProfile], name: str) -> Path:
     return next(p.config_dir for p in profiles if p.name == name)
 
 
-def test_full_record_is_parsed(profiles: list[ClaudeProfile]) -> None:
+def test_full_record_is_parsed(profiles: list[ClaudeProfile], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CLAUDE_CODE_TMPDIR", str(tmp_path / "cc-tmp"))
     path = write_record(config_dir(profiles, "personal"), 4242, {**SAMPLE_RECORD, "pid": 4242})
 
     [session] = list_active_sessions(check_liveness=False)
@@ -213,6 +214,8 @@ def test_scratchpad_uses_the_tmpdir_from_the_target_process_environment(
     profiles: list[ClaudeProfile], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     target_tmp = tmp_path / "target-tmp"
+    scratchpad = scratchpad_dir(CWD, SAMPLE_RECORD["sessionId"], tmpdir=target_tmp)
+    scratchpad.mkdir(parents=True)
     env = {**os.environ, "CLAUDE_CODE_TMPDIR": str(target_tmp)}
     monkeypatch.setenv("CLAUDE_CODE_TMPDIR", str(tmp_path / "own-tmp"))
     with subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"], env=env) as child:
@@ -225,9 +228,7 @@ def test_scratchpad_uses_the_tmpdir_from_the_target_process_environment(
             child.kill()
 
     assert session.scratchpad_dir_inferred is False
-    assert session.scratchpad_dir == scratchpad_dir(
-        "/home/user/projects/example", "5f0c3a52-8d4e-4c1b-9a7e-2b6d1e0f4a11", tmpdir=target_tmp
-    )
+    assert session.scratchpad_dir == scratchpad
 
 
 @linux_only
@@ -360,6 +361,8 @@ def test_current_session_by_pid(
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(home / ".claude-profiles" / "work"))
     monkeypatch.setenv("CLAUDE_PID", str(me))
     monkeypatch.setenv("CLAUDE_CODE_TMPDIR", str(tmp_path / "cc-tmp"))
+    scratchpad = scratchpad_dir(PROJECT_A, SAMPLE_RECORD["sessionId"], tmpdir=tmp_path / "cc-tmp")
+    scratchpad.mkdir(parents=True)
 
     session = current_session()
 
@@ -369,9 +372,7 @@ def test_current_session_by_pid(
     assert session.cwd == Path(PROJECT_B)
     assert session.launch_cwd == Path(PROJECT_A)
     assert session.scratchpad_dir_inferred is False
-    assert session.scratchpad_dir == scratchpad_dir(
-        PROJECT_A, "5f0c3a52-8d4e-4c1b-9a7e-2b6d1e0f4a11", tmpdir=tmp_path / "cc-tmp"
-    )
+    assert session.scratchpad_dir == scratchpad
 
 
 def test_current_session_by_socket(profiles: list[ClaudeProfile], monkeypatch: pytest.MonkeyPatch) -> None:
@@ -404,8 +405,8 @@ def test_scratchpad_tmpdir_from_settings_files(profiles: list[ClaudeProfile], tm
     write_launch_transcript(personal, cwd=str(project))
     session_id = SAMPLE_RECORD["sessionId"]
 
-    [session] = list_active_sessions(check_liveness=False)
-    assert session.scratchpad_dir_inferred is True  # the process is gone and no settings name a temp dir
+    for name in ("user", "proj"):
+        scratchpad_dir(project, session_id, tmpdir=tmp_path / name).mkdir(parents=True)
 
     (personal / "settings.json").write_text(json.dumps({"env": {"CLAUDE_CODE_TMPDIR": str(tmp_path / "user")}}))
     [session] = list_active_sessions(check_liveness=False)
@@ -424,6 +425,7 @@ def test_scratchpad_follows_the_launch_cwd_after_cd(profiles: list[ClaudeProfile
     (personal / "settings.json").write_text(json.dumps({"env": {"CLAUDE_CODE_TMPDIR": str(tmp_path / "cc-tmp")}}))
     write_record(personal, 4242, {**SAMPLE_RECORD, "pid": 4242, "cwd": PROJECT_B, "startedAt": STARTED_AT_MS})
     write_launch_transcript(personal, cwd=PROJECT_B, launch_cwd=PROJECT_A)
+    scratchpad_dir(PROJECT_A, SAMPLE_RECORD["sessionId"], tmpdir=tmp_path / "cc-tmp").mkdir(parents=True)
 
     [session] = list_active_sessions(check_liveness=False)
 
@@ -447,6 +449,7 @@ def test_launch_cwd_of_a_resumed_session_skips_the_earlier_runs(
         [*earlier, {"type": "last-prompt", "lastPrompt": "earlier"}, user("resumed", minutes=0.5, cwd=PROJECT_B)],
         cwd=PROJECT_B,
     )
+    scratchpad_dir(PROJECT_B, SAMPLE_RECORD["sessionId"], tmpdir=tmp_path / "cc-tmp").mkdir(parents=True)
 
     [session] = list_active_sessions(check_liveness=False)
 
