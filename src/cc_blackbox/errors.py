@@ -17,6 +17,7 @@ __all__ = [
     "MessagingError",
     "MessagingUnavailable",
     "ProfileNotFound",
+    "SessionFoldersError",
     "SessionGone",
     "SessionNotFound",
     "TranscriptNotFound",
@@ -38,6 +39,10 @@ class AuthSwitchConfigError(ClaudeBlackboxError):
 
 class SessionNotFound(ClaudeBlackboxError, LookupError):
     """No active session matches the query."""
+
+
+class SessionFoldersError(ClaudeBlackboxError):
+    """A file or dir that :func:`~cc_blackbox.list_session_folders` needs cannot be read, so it gives no answer."""
 
 
 class HookInputError(ClaudeBlackboxError, ValueError):

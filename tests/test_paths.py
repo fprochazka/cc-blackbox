@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from cc_blackbox import claude_tmp_root, project_slug, scratchpad_dir
-from cc_blackbox.paths import default_config_dir, env_config_dir, node_tmpdir
+from cc_blackbox.paths import default_config_dir, env_config_dir, node_tmpdir, session_folder_number
 
 # The expected slugs below were produced by running Claude Code's own slug function under Node.
 
@@ -53,6 +53,11 @@ def test_slug_accepts_path_objects() -> None:
 def test_scratchpad_dir_layout(tmp_path: Path) -> None:
     result = scratchpad_dir("/home/user/projects/example", "0b7f-session", tmpdir=tmp_path, uid=1234)
     assert result == tmp_path.resolve() / "claude-1234" / "-home-user-projects-example" / "0b7f-session" / "scratchpad"
+
+
+def test_session_folder_number() -> None:
+    assert session_folder_number("5f0c3a52-8d4e-4c1b-9a7e-2b6d1e0f4a11") == "125811066170"
+    assert session_folder_number("5F0C3A52-8D4E-4C1B-9A7E-2B6D1E0F4A11") == "125811066170"
 
 
 def test_tmp_root_resolves_symlinks(tmp_path: Path) -> None:

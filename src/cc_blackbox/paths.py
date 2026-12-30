@@ -6,6 +6,7 @@ were read from the Claude Code bundle, so a future release can change them.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import sys
@@ -19,6 +20,7 @@ __all__ = [
     "node_tmpdir",
     "project_slug",
     "scratchpad_dir",
+    "session_folder_number",
     "untruncated_slug",
 ]
 
@@ -126,7 +128,10 @@ def scratchpad_dir(
     tmpdir: str | os.PathLike[str] | None = None,
     uid: int | None = None,
 ) -> Path:
-    """Return the scratchpad dir of the session ``session_id`` launched in ``cwd``.
+    """Return the per-project scratchpad dir of the session ``session_id`` launched in ``cwd``.
+
+    This is one of two layouts. Claude Code gives most new sessions ``<tmp root>/s/<number>/scratchpad`` instead, so use
+    :attr:`~cc_blackbox.ActiveSession.scratchpad_dir` for the dir a running session really uses.
 
     ``cwd`` must be the directory the session's process was started in, :attr:`~cc_blackbox.ActiveSession.launch_cwd`.
     Neither the current directory of its shell nor its registry record's ``cwd`` will do: Claude Code 2.1.323 keeps the
@@ -134,3 +139,13 @@ def scratchpad_dir(
     use, so the returned path may not exist yet. ``tmpdir`` and ``uid`` work as in :func:`claude_tmp_root`.
     """
     return claude_tmp_root(tmpdir=tmpdir, uid=uid) / project_slug(cwd) / session_id / "scratchpad"
+
+
+def session_folder_number(session_id: str) -> str:
+    """Return the name of the folder ``<tmp root>/s/<number>`` that Claude Code gives the session ``session_id``.
+
+    Observed behavior, not documented by Claude Code: the first 8 bytes of the SHA-256 of the id, as a big-endian
+    integer modulo 10^12, padded to 12 digits.
+    """
+    digest = hashlib.sha256(session_id.lower().encode()).digest()
+    return f"{int.from_bytes(digest[:8], 'big') % 10**12:012d}"
